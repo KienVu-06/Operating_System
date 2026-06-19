@@ -16,11 +16,12 @@ class Metrics:
     ai_prediction_count:    int   = 0
     lru_fallback_count:     int   = 0
     simulation_time:        int   = 0
-    score:                  float = 1.0
 
 
 class PerformanceMonitor:
 
+    # Composite score weights:
+    # turnaround (40%) + page faults (30%) + context switches (10%) + throughput (20%)
     WEIGHTS = (0.4, 0.3, 0.1, 0.2)
 
     def __init__(self, label=""):
@@ -33,16 +34,14 @@ class PerformanceMonitor:
         self.simulation_time    = 0
         self.cpu_busy_ticks     = 0
 
-    def record_arrival(self, process):   pass
-    def record_finish(self, p):          self._finished.append(p)
-    def record_page_fault(self):         self.total_page_faults += 1
-    def record_context_switch(self):     self.total_ctx_switches += 1
+    def record_arrival(self, process):       pass   # hook for future use
+    def record_finish(self, p):              self._finished.append(p)
+    def record_page_fault(self):             self.total_page_faults += 1
+    def record_context_switch(self):         self.total_ctx_switches += 1
 
     def record_prediction(self, used_ai):
         if used_ai: self.ai_pred_count += 1
         else:       self.lru_fallback  += 1
-
-    def record_quantum(self, predicted, actual): pass
 
     def compute(self, ram) -> Metrics:
         if not self._finished:

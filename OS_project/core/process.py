@@ -29,8 +29,7 @@ class Process:
 
     # Memory
     num_pages:       int
-    page_access_seq: list       # full page access sequence known at creation
-                                # e.g. [1,2,1,3,5,1,2] — Markov learns this
+    page_access_seq: list       # full page access sequence (phase-based working set)
 
     # Set by allocator before each CPU run
     quantum:         int = 10
@@ -44,6 +43,7 @@ class Process:
     # Timing
     start_time:      int = -1
     finish_time:     int = -1
+    page_fault_ticks: int = 0   # cumulative ticks lost waiting for pages to load
 
     # Metrics
     waiting_time:    int = 0
@@ -55,11 +55,12 @@ class Process:
 
     def init_runtime(self):
         self.remaining_burst = self.burst_time
-        self.state = ProcessState.READY
+        # State remains NEW until PROCESS_ARRIVE event
 
     def record_finish(self, tick):
         self.finish_time     = tick
         self.state           = ProcessState.TERMINATED
         self.turnaround_time = tick - self.arrival_time
-        self.waiting_time    = self.turnaround_time - self.burst_time
+        # Waiting time = total elapsed time - actual CPU time - time spent waiting on page loads
+        self.waiting_time    = self.turnaround_time - self.burst_time - self.page_fault_ticks
         self.response_time   = self.start_time - self.arrival_time

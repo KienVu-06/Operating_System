@@ -8,6 +8,7 @@ class EventType(Enum):
     PAGE_FAULT     = auto()
     PAGE_LOADED    = auto()     # page fault resolved, process back to ready
     PROCESS_FINISH = auto()
+    CPU_IDLE_END   = auto()     # penalty idle period over, resume scheduling
 
 
 @dataclass(order=True)

@@ -1,31 +1,29 @@
-import sys
 import copy
+import os
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
-
-sys.path.insert(0, "/home/claude/ira_os")
 
 from data.generator         import generate_processes, generate_training_data
 from core.engine            import SimulatorEngine
 from allocators.baseline    import BaselineAllocator
 from allocators.ai_allocator import AIAllocator
 from ml.quantum_model       import QuantumPredictor
-from ml.page_model          import MarkovPagePredictor
+from ml.lstm_page_model     import LSTMPagePredictor
 from monitor.performance    import PerformanceMonitor, Metrics
 
 N_PROCESSES  = 50
 TOTAL_FRAMES = 48   # ~45% of estimated working set → meaningful eviction pressure
 
 
-def train_models(processes):
-    print("\n>>> Training ML models...")
+def train_models():
+    print("\n>>> Preparing ML models...")
 
     q_model = QuantumPredictor()
     q_model.train(generate_training_data(n_processes=800))
 
-    p_model = MarkovPagePredictor()
-    p_model.train([p.page_access_seq for p in processes])
-    print("  MarkovPagePredictor  : trained")
+    p_model = LSTMPagePredictor()
+    p_model.load("models/lstm_weights.pth")
+    print("  LSTMPagePredictor    : ready")
 
     return q_model, p_model
 
@@ -47,12 +45,12 @@ def plot(base: Metrics, ai: Metrics, score: float):
         ("CPU Utilization\n(% ↑)",             base.cpu_utilization,        ai.cpu_utilization),
         ("Throughput\n(jobs/tick ↑)",          base.throughput,             ai.throughput),
         ("Page Fault Rate\n(rate ↓)",          base.page_fault_rate,        ai.page_fault_rate),
-        ("Total Page Faults\n(count ↓)",       base.total_page_faults,      ai.total_page_faults),
+        ("Simulation Time\n(ticks ↓)",         base.simulation_time,        ai.simulation_time),
     ]
 
     fig = plt.figure(figsize=(16, 9))
     fig.suptitle(
-        f"IRA-OS Simulation  —  Baseline vs AI\n"
+        f"IRA-OS Simulation  —  Baseline (RR+LRU) vs AI (RR+LSTM)\n"
         f"Composite Score = {score:.4f}  |  "
         f"AI {'outperforms' if score > 1 else 'underperforms'} baseline by "
         f"{abs(score - 1) * 100:.1f}%",
@@ -80,16 +78,18 @@ def plot(base: Metrics, ai: Metrics, score: float):
                     bar.get_height() * 1.02,
                     fmt, ha="center", va="bottom", fontsize=8, fontweight="bold")
 
-    plt.savefig("/mnt/user-data/outputs/ira_os_comparison.png",
+    if not os.path.exists("outputs"):
+        os.makedirs("outputs")
+    plt.savefig("outputs/ira_os_comparison.png",
                 dpi=150, bbox_inches="tight")
-    print("\n[Saved] ira_os_comparison.png")
+    print("\n[Saved] outputs/ira_os_comparison.png")
 
 
 def main():
     processes = generate_processes(n=N_PROCESSES, seed=42)
-    print(f"Generated {len(processes)} processes  |  Frames = {TOTAL_FRAMES}")
+    print(f"Generated {len(processes)} Test processes  |  Frames = {TOTAL_FRAMES}")
 
-    q_model, p_model = train_models(processes)
+    q_model, p_model = train_models()
 
     # Baseline
     b_monitor  = PerformanceMonitor(label="Baseline  (RR + LRU)")
@@ -98,7 +98,7 @@ def main():
     b_monitor.print_metrics(b_metrics)
 
     # AI
-    a_monitor  = PerformanceMonitor(label="AI  (Dynamic Quantum + Markov Hybrid)")
+    a_monitor  = PerformanceMonitor(label="AI  (RR + LSTM Hybrid)")
     a_alloc    = AIAllocator(q_model, p_model, a_monitor)
     a_ram      = run_simulation(processes, a_alloc, a_monitor, "AI")
     a_metrics  = a_monitor.compute(a_ram)
@@ -106,9 +106,12 @@ def main():
 
     # Score
     score = PerformanceMonitor.composite_score(b_metrics, a_metrics)
+    faster = "Baseline" if b_metrics.simulation_time < a_metrics.simulation_time else "AI"
+    diff   = abs(b_metrics.simulation_time - a_metrics.simulation_time)
     print(f"\n{'='*44}")
-    print(f"  Composite Score : {score:.4f}")
-    print(f"  AI improvement  : {(score - 1) * 100:+.2f}%")
+    print(f"  Composite Score  : {score:.4f}")
+    print(f"  AI improvement   : {(score - 1) * 100:+.2f}%")
+    print(f"  Faster system    : {faster} (by {diff} ticks)")
     print(f"{'='*44}")
 
     plot(b_metrics, a_metrics, score)

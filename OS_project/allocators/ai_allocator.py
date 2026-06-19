@@ -1,17 +1,17 @@
 from .base_allocator import BaseAllocator
 
 FIXED_QUANTUM    = 10
-CONFIDENCE_FLOOR = 0.7
+CONFIDENCE_FLOOR = 0.2
 
 
 class AIAllocator(BaseAllocator):
     """
-    CPU : Priority-aware Round Robin with dynamic quantum.
-           Quantum is set based on predicted remaining burst to
-           minimize unnecessary context switches.
-    RAM : Markov-predicted page replacement with LRU fallback.
-           AI evicts pages least likely to be needed soon,
-           falling back to LRU when prediction confidence is low.
+    CPU : Round Robin with AI-assisted dynamic quantum.
+           When AI predicts the process is finishing soon, it extends the
+           quantum to let the process complete without an extra context switch.
+    RAM : LSTM-predicted page replacement with LRU fallback.
+           AI evicts the page least likely to be needed soon.
+           Falls back to LRU when prediction confidence is below threshold.
     """
 
     def __init__(self, quantum_model, page_model, monitor):
@@ -19,79 +19,56 @@ class AIAllocator(BaseAllocator):
         self.page_model    = page_model
         self.monitor       = monitor
 
-    # ------------------------------------------------------------------ #
-    # CPU
-    # ------------------------------------------------------------------ #
-
     def allocate_cpu(self, ready_queue, current_time):
-        # Sort by process type priority: cpu_bound > balanced > io_bound
-        ready_queue.sort(key=lambda p: _type_priority(p.ptype), reverse=True)
-
         process = ready_queue.pop(0)
-        predicted = self.quantum_model.predict(process)
-        process.quantum = self._smart_quantum(predicted, process.remaining_burst)
-
-        self.monitor.record_quantum(predicted=process.quantum,
-                                    actual=process.remaining_burst)
+        process.quantum = self.quantum_model.decide_quantum(process)
         return process
 
-    def _smart_quantum(self, predicted_remaining, actual_remaining):
-        # If predicted to finish within a small margin → extend quantum to finish cleanly
-        if predicted_remaining <= FIXED_QUANTUM + 4:
-            # Cap at actual remaining so we never over-run
-            return min(predicted_remaining + 2, actual_remaining)
-        return FIXED_QUANTUM
-
-    # ------------------------------------------------------------------ #
-    # RAM
-    # ------------------------------------------------------------------ #
-
     def handle_page_fault(self, process, page_id, ram):
-        seq        = process.page_access_seq
-        idx        = process.current_page_idx
-        loaded     = ram.get_loaded_pages()   # list of (pid, page_id)
+        seq = process.page_access_seq
+        idx = process.current_page_idx
+        loaded = ram.get_loaded_pages()  # list of (pid, page_id), oldest first
 
         predicted_soon, confidence = self.page_model.predict(seq, idx)
 
         if confidence >= CONFIDENCE_FLOOR:
             self.monitor.record_prediction(used_ai=True)
             victim = self._pick_victim(loaded, predicted_soon, process.pid)
+
+            # --- ĐÃ SỬA: KIỂM TRA ĐIỀU KIỆN NONE ĐỂ KHÔNG BỊ CRASH ---
+            if victim is None:
+                return ram.evict_lru()  # Lùi về thuật toán an toàn nếu không tìm được victim
+
             return ram.evict_page(*victim)
         else:
             self.monitor.record_prediction(used_ai=False)
             return ram.evict_lru()
 
     def _pick_victim(self, loaded_pages, predicted_soon, current_pid):
-        """
-        Eviction priority:
-          1. Pages of OTHER processes not in predicted window (safe to evict)
-          2. Pages of CURRENT process not in predicted window
-          3. Oldest loaded page (LRU fallback)
+        # --- ĐÃ SỬA: THÊM GUARD CLAUSE NẾU RAM ĐANG TRỐNG ---
+        if not loaded_pages:
+            return None
 
-        predicted_soon contains page_ids for current process only,
-        so we must be careful not to incorrectly filter other processes' pages.
-        """
-        predicted_set = set(predicted_soon)
+        predicted = set(predicted_soon)
+        best = None
+        best_score = float("-inf")
 
-        # Prefer evicting pages from OTHER processes first
-        # (keeps current process's working set warm)
-        for pid, page_id in loaded_pages:
+        for age, (pid, page) in enumerate(loaded_pages):
+            score = 0
+
+            # 1. Quan trọng nhất: page không được dự đoán dùng lại
+            if page not in predicted:
+                score += 100
+
+            # 2. Ưu tiên LRU
+            score += age
+
+            # 3. Chỉ cộng điểm rất nhỏ nếu page của process khác
             if pid != current_pid:
-                return (pid, page_id)
+                score += -200
 
-        # If only current process pages in RAM, evict one not needed soon
-        for pid, page_id in loaded_pages:
-            if pid == current_pid and page_id not in predicted_set:
-                return (pid, page_id)
+            if score > best_score:
+                best_score = score
+                best = (pid, page)
 
-        # All loaded pages are predicted to be needed → fall back to LRU
-        return loaded_pages[0]
-
-
-def _type_priority(ptype):
-    from core.process import ProcessType
-    return {
-        ProcessType.CPU_BOUND: 3,
-        ProcessType.BALANCED:  2,
-        ProcessType.IO_BOUND:  1,
-    }.get(ptype, 1)
+        return best

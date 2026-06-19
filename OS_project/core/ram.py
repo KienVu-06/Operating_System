@@ -12,8 +12,12 @@ class RAMManager:
         return len(self.frames) < self.total_frames
 
     def get_free_frame(self):
-        frame_id = len(self.frames)
-        return frame_id
+        """Return a genuinely free frame_id (not occupied after evictions)."""
+        occupied = set(self.frames.keys())
+        for i in range(self.total_frames):
+            if i not in occupied:
+                return i
+        raise RuntimeError("No free frame available — call has_free_frame() first!")
 
     def load_page(self, frame_id, pid, page_id):
         self.frames[frame_id] = (pid, page_id)
@@ -37,13 +41,14 @@ class RAMManager:
         """Evict a specific page chosen by AI. Returns frame_id."""
         key = (pid, page_id)
         if key not in self._lru:
+            print(f"[AI] Invalid page {key}, fallback to LRU")
             return self.evict_lru()
         frame_id = self._lru.pop(key)
         del self.frames[frame_id]
         return frame_id
 
     def get_loaded_pages(self):
-        """Return list of (pid, page_id) currently in RAM."""
+        """Return list of (pid, page_id) currently in RAM, oldest first."""
         return list(self._lru.keys())
 
     @property
