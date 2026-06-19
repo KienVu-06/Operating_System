@@ -11,7 +11,7 @@ from allocators.baseline import BaselineAllocator
 from ml.page_classifier import FeaturePageModel
 from monitor.performance import PerformanceMonitor
 
-LOOKAHEAD_K = 30  # Short window: better label balance (~50/50), tighter future prediction
+
 
 class DataHook:
     def __init__(self, engine, frame_count):
@@ -62,7 +62,7 @@ class DataHook:
 
 def generate_offline_data(n_processes=100):
     processes = generate_processes(n=n_processes, seed=42)
-    frames_list = [16, 24, 48]
+    frames_list = [16, 32, 48]
     dataset = []
     for f in frames_list:
         print(f"Simulating frames={f} for data collection...")
@@ -72,23 +72,35 @@ def generate_offline_data(n_processes=100):
         hook = DataHook(engine, f)
         engine.run()
         print(f"Labeling {len(hook.snapshot_log)} snapshots for frames={f}...")
-        ptr = 0
+        # Precompute access times for quick lookup
+        accesses = {}
+        for t, pid, page_id in hook.access_log:
+            if (pid, page_id) not in accesses:
+                accesses[(pid, page_id)] = []
+            accesses[(pid, page_id)].append(t)
+
         for clock_T, state in hook.snapshot_log:
-            while ptr < len(hook.access_log) and hook.access_log[ptr][0] < clock_T:
-                ptr += 1
-            future_accesses = set()
-            temp_ptr = ptr
-            while temp_ptr < len(hook.access_log) and hook.access_log[temp_ptr][0] <= clock_T + LOOKAHEAD_K:
-                future_accesses.add((hook.access_log[temp_ptr][1], hook.access_log[temp_ptr][2]))
-                temp_ptr += 1
             for item in state:
                 features = item['features']
-                label = 0 if (item['pid'], item['page_id']) in future_accesses else 1
-                dataset.append((features, label))
+                pid, page_id = item['pid'], item['page_id']
+                acc_list = accesses.get((pid, page_id), [])
+                
+                next_t = None
+                for t in acc_list:
+                    if t > clock_T:
+                        next_t = t
+                        break
+                        
+                if next_t is not None:
+                    label = min(next_t - clock_T, 1000) # cap at 1000 ticks
+                else:
+                    label = 1000 # max penalty for never accessed again
+                    
+                dataset.append((features, float(label)))
     return dataset
 
 def train_page_model():
-    dataset = generate_offline_data(30)  # 30 procs × 3 frame configs, K=30 for balanced labels
+    dataset = generate_offline_data(50)  # 30 procs × 3 frame configs, K=30 for balanced labels
     print(f"Total samples: {len(dataset)}")
     if not dataset:
         print("No data collected!")
@@ -97,12 +109,11 @@ def train_page_model():
     X = torch.tensor([d[0] for d in dataset], dtype=torch.float32)
     Y_raw = [d[1] for d in dataset]
     
-    # Compute class balance and weight to fix imbalance
-    n_pos = sum(Y_raw)   # label=1 (trash)
-    n_neg = len(Y_raw) - n_pos  # label=0 (useful)
-    pos_weight_val = n_neg / max(n_pos, 1)
-    print(f"  Label balance  : {n_pos} trash ({100*n_pos/len(Y_raw):.1f}%) / {n_neg} useful ({100*n_neg/len(Y_raw):.1f}%)")
-    print(f"  pos_weight     : {pos_weight_val:.3f}")
+    # For regression, no class balance calculation needed
+    # Compute basic stats
+    mean_label = sum(Y_raw) / len(Y_raw)
+    max_label = max(Y_raw)
+    print(f"  Label stats    : Mean = {mean_label:.1f} ticks, Max = {max_label:.1f} ticks")
     
     # Normalize features for better MLP training
     X_mean = X.mean(dim=0, keepdim=True)
@@ -116,9 +127,7 @@ def train_page_model():
     loader = DataLoader(tensor_ds, batch_size=128, shuffle=True)
     
     model = FeaturePageModel(input_dim=8)
-    # BCEWithLogitsLoss with pos_weight handles class imbalance directly
-    pos_weight = torch.tensor([pos_weight_val])
-    criterion  = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    criterion  = nn.MSELoss()
     optimizer  = optim.Adam(model.parameters(), lr=0.005, weight_decay=1e-4)
     scheduler  = optim.lr_scheduler.StepLR(optimizer, step_size=7, gamma=0.5)
     

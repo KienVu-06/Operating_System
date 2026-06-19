@@ -3,35 +3,18 @@ import os
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 
-from data.generator         import generate_processes, generate_training_data
-from core.engine            import SimulatorEngine
-from allocators.baseline    import BaselineAllocator
+from data.generator          import generate_processes
+from core.engine             import SimulatorEngine
+from allocators.baseline     import BaselineAllocator
 from allocators.ai_allocator import AIAllocator
-from ml.quantum_model       import QuantumPredictor
-from ml.page_classifier     import PageFeaturePredictor
-from monitor.performance    import PerformanceMonitor, Metrics
+from ml.page_classifier      import PageFeaturePredictor
+from monitor.performance     import PerformanceMonitor, Metrics
 
 import train_page_model
+import train_quantum_model
 
-N_PROCESSES  = 50
+N_PROCESSES  = 15
 TOTAL_FRAMES = 48   # ~45% of estimated working set → meaningful eviction pressure
-
-
-def train_models():
-    print("\n>>> Preparing ML models...")
-
-    q_model = QuantumPredictor()
-    q_model.train(generate_training_data(n_processes=800))
-
-    if not os.path.exists("models/page_classifier_weights.pth"):
-        print("  [INFO] Training Feature Page Model offline...")
-        train_page_model.train_page_model()
-
-    p_model = PageFeaturePredictor(input_dim=7)
-    p_model.load("models/page_classifier_weights.pth")
-    print("  PageFeaturePredictor : ready")
-
-    return q_model, p_model
 
 
 def run_simulation(processes, allocator, monitor, label):
@@ -95,9 +78,14 @@ def main():
     processes = generate_processes(n=N_PROCESSES, seed=42)
     print(f"Generated {len(processes)} Test processes")
 
-    # Update input_dim to 8 to match the latest architecture
-    q_model = QuantumPredictor()
-    q_model.train(generate_training_data(n_processes=800))
+    print("\n>>> Preparing ML models...")
+
+    # --- WorkloadClassifier (Quantum model) ---
+    # Load từ file nếu đã train offline, train mới nếu chưa có.
+    # Để train lại từ đầu: python train_quantum_model.py
+    q_model = train_quantum_model.load_quantum_model()
+
+    # --- Page Replacement model (MLP) ---
     if not os.path.exists("models/page_classifier_weights.pth"):
         print("  [INFO] Training Feature Page Model offline...")
         train_page_model.train_page_model()
@@ -105,7 +93,7 @@ def main():
     p_model.load("models/page_classifier_weights.pth")
     print("  PageFeaturePredictor : ready\n")
 
-    frame_sizes = [36, 48, 60]
+    frame_sizes = [16, 24, 32, 48]
     scores = []
 
     for f_size in frame_sizes:
@@ -142,6 +130,10 @@ def main():
     avg_score = sum(scores) / len(scores)
     print(f"\n>>> FINAL AVERAGE COMPOSITE SCORE: {avg_score:.4f}")
     print(f">>> AVERAGE AI IMPROVEMENT: {(avg_score - 1) * 100:+.2f}%")
+
+    # Vẽ biểu đồ cho lần chạy cuối cùng (VD: Frames = 48) và lưu ra file ảnh
+    print("\n>>> Generating performance chart...")
+    plot(b_metrics, a_metrics, score)
 
 if __name__ == "__main__":
     main()

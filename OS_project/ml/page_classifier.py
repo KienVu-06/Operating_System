@@ -39,19 +39,17 @@ class PageFeaturePredictor:
         else:
             print(f"  [WARNING] PageFeaturePredictor weights not found at {filepath}. Using random weights.")
 
-    def predict_proba(self, features):
+    def predict_time(self, features):
         """
         features: list of lists shape (batch_size, input_dim)
-        Returns: list of probabilities of being TRASH (label=1).
-        Applies sigmoid on raw logits for inference.
+        Returns: list of predicted ticks until next access.
         """
         if not features:
             return []
         with torch.no_grad():
             x      = torch.tensor(features, dtype=torch.float32)
             x      = (x - self.mean) / self.std
-            logits = self.model(x).squeeze(-1)   # raw logits
-            probs  = torch.sigmoid(logits)        # convert to probability
-            if probs.dim() == 0:
-                return [probs.item()]
-            return probs.tolist()
+            logits = self.model(x).squeeze(-1)   # raw ticks
+            if logits.dim() == 0:
+                return [logits.item()]
+            return logits.tolist()

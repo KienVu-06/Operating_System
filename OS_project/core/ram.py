@@ -25,6 +25,13 @@ class RAMManager:
     def load_page(self, frame_id, pid, page_id, current_time=0):
         if frame_id in self.pending_loads:
             self.pending_loads.remove(frame_id)
+            
+        # Clean up old ghost page from _lru if the frame is being overwritten
+        if frame_id in self.frames:
+            old_key = self.frames[frame_id]
+            if old_key in self._lru:
+                del self._lru[old_key]
+                
         self.frames[frame_id] = (pid, page_id)
         self._lru[(pid, page_id)] = frame_id
         self._lru.move_to_end((pid, page_id))
@@ -45,7 +52,13 @@ class RAMManager:
                 self.frame_metadata[frame_id]['last_access_time'] = current_time
 
     def is_page_loaded(self, pid, page_id):
-        return (pid, page_id) in self._lru
+        if (pid, page_id) not in self._lru:
+            return False
+        frame_id = self._lru[(pid, page_id)]
+        # Must verify it is actually in self.frames. If a frame was overwritten 
+        # (due to the pending_loads race condition where two processes grab the same frame),
+        # the old page becomes a "ghost" in _lru but is no longer physically in RAM.
+        return self.frames.get(frame_id) == (pid, page_id)
 
     def evict_lru(self):
         key, frame_id = self._lru.popitem(last=False)
@@ -69,6 +82,32 @@ class RAMManager:
     def get_loaded_pages(self):
         """Return list of (pid, page_id) currently in RAM, oldest first."""
         return list(self._lru.keys())
+
+    def release_process_pages(self, pid):
+        """
+        Giải phóng tất cả frames đang giữ các trang của process có pid này.
+        Được gọi khi process kết thúc (PROCESS_FINISH).
+
+        Đây là hành vi chuẩn của OS thực: khi một tiến trình terminate,
+        kernel lập tức thu hồi toàn bộ bộ nhớ vật lý của nó để
+        các tiến trình khác có thể sử dụng — không cần chờ LRU evict.
+        """
+        # Thu thập tất cả frame thuộc pid này
+        frames_to_free = [
+            (key, frame_id)
+            for key, frame_id in self._lru.items()
+            if key[0] == pid
+        ]
+        for key, frame_id in frames_to_free:
+            del self._lru[key]
+            # Guard: frame có thể đang trong pending_loads (chưa load xong từ disk)
+            if frame_id in self.frames:
+                del self.frames[frame_id]
+            if frame_id in self.frame_metadata:
+                del self.frame_metadata[frame_id]
+            # Nếu frame vẫn đang pending, xóa khỏi pending_loads luôn
+            self.pending_loads.discard(frame_id)
+
 
     @property
     def utilization(self):

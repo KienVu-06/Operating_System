@@ -70,6 +70,10 @@ class SimulatorEngine:
         elif event.etype == EventType.PROCESS_FINISH:
             p.record_finish(self.clock)
             self.monitor.record_finish(p)
+            # Giải phóng tất cả frames của process vừa kết thúc.
+            # OS thực tế thu hồi bộ nhớ ngay lập tức khi process terminate,
+            # không chờ LRU evict — giúp các process đang chạy có thêm frames.
+            self.ram.release_process_pages(p.pid)
             self.running = None
             self._try_schedule()
 
@@ -95,6 +99,7 @@ class SimulatorEngine:
         p = self.allocator.allocate_cpu(self.ready_queue, self.clock)
         self.running = p
         p.state = ProcessState.RUNNING
+        self.monitor.record_frame_utilization(self.ram)   # Ghi lại peak utilization
         ticks_runnable, fault_page_idx = self._scan_ahead(p)
 
         if ticks_runnable == 0:
@@ -185,8 +190,8 @@ class SimulatorEngine:
             frame_id = self.ram.get_free_frame()
         else:
             frame_id = self.allocator.handle_page_fault(p, page_id, self.ram, self.clock)
-            # Note: evicted frame is immediately free; pending_loads tracks only
-            # frames reserved via get_free_frame() that haven't been loaded yet.
+            # Note: evicted frame is now also added to pending_loads by the ram manager
+            # to prevent other processes from grabbing it before the load finishes.
         load_done = self.clock + PAGE_LOAD_DELAY
         p.page_fault_ticks += (PAGE_LOAD_DELAY + PAGE_FAULT_PENALTY)
         self.disk[p.pid] = (frame_id, p.pid, page_id)

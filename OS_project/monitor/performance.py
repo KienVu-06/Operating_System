@@ -33,11 +33,17 @@ class PerformanceMonitor:
         self.lru_fallback       = 0
         self.simulation_time    = 0
         self.cpu_busy_ticks     = 0
+        self._peak_frame_util   = 0.0   # Peak frame utilization trong quá trình chạy
 
     def record_arrival(self, process):       pass   # hook for future use
     def record_finish(self, p):              self._finished.append(p)
     def record_page_fault(self):             self.total_page_faults += 1
     def record_context_switch(self):         self.total_ctx_switches += 1
+    def record_frame_utilization(self, ram):
+        """Gọi sau mỗi lần schedule để cập nhật peak utilization."""
+        current = ram.utilization
+        if current > self._peak_frame_util:
+            self._peak_frame_util = current
 
     def record_prediction(self, used_ai):
         if used_ai: self.ai_pred_count += 1
@@ -61,7 +67,7 @@ class PerformanceMonitor:
             throughput             = n / self.simulation_time if self.simulation_time else 0,
             total_page_faults      = self.total_page_faults,
             page_fault_rate        = self.total_page_faults / total_refs if total_refs else 0,
-            frame_utilization      = ram.utilization * 100,
+            frame_utilization      = self._peak_frame_util * 100,  # Peak trong quá trình chạy
             ai_prediction_count    = self.ai_pred_count,
             lru_fallback_count     = self.lru_fallback,
             simulation_time        = self.simulation_time,
