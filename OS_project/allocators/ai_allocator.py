@@ -1,74 +1,81 @@
 from .base_allocator import BaseAllocator
-
-FIXED_QUANTUM    = 10
-CONFIDENCE_FLOOR = 0.2
+from ml.page_classifier import CONFIDENCE_THRESHOLD
 
 
 class AIAllocator(BaseAllocator):
     """
     CPU : Round Robin with AI-assisted dynamic quantum.
-           When AI predicts the process is finishing soon, it extends the
-           quantum to let the process complete without an extra context switch.
-    RAM : LSTM-predicted page replacement with LRU fallback.
-           AI evicts the page least likely to be needed soon.
-           Falls back to LRU when prediction confidence is below threshold.
+    RAM : MLP-predicted page replacement with LRU fallback via Confidence Threshold.
     """
 
     def __init__(self, quantum_model, page_model, monitor):
         self.quantum_model = quantum_model
         self.page_model    = page_model
         self.monitor       = monitor
+        self.total_frames_cache = None
+        self.ptype_cache = {}
 
     def allocate_cpu(self, ready_queue, current_time):
         process = ready_queue.pop(0)
+        
+        if process.pid not in self.ptype_cache:
+            if process.ptype.value == "cpu_bound": val = 0
+            elif process.ptype.value == "io_bound": val = 1
+            else: val = 2
+            self.ptype_cache[process.pid] = val
+            
         process.quantum = self.quantum_model.decide_quantum(process)
         return process
 
-    def handle_page_fault(self, process, page_id, ram):
-        seq = process.page_access_seq
-        idx = process.current_page_idx
-        loaded = ram.get_loaded_pages()  # list of (pid, page_id), oldest first
+    def handle_page_fault(self, process, page_id, ram, current_time) -> int:
+        if self.total_frames_cache is None:
+            self.total_frames_cache = ram.total_frames
+            
+        loaded    = ram.get_loaded_pages()
+        if not loaded:
+            return ram.evict_lru()
 
-        predicted_soon, confidence = self.page_model.predict(seq, idx)
+        n_frames   = len(loaded)
+        lru_idx    = {k: i for i, k in enumerate(loaded)}
+        frame_ids  = list(ram.frames.keys())
+        features_batch = []
+        valid_frame_ids = []
 
-        if confidence >= CONFIDENCE_FLOOR:
+        for f_id in frame_ids:
+            if f_id not in ram.frame_metadata:
+                continue  # skip pending frames
+            p_id, pg_id = ram.frames[f_id]
+            meta          = ram.frame_metadata[f_id]
+            recency       = lru_idx.get((p_id, pg_id), 0)
+            frequency     = meta['access_count']
+            age           = current_time - meta['load_time']
+            time_since_last_access = current_time - meta.get('last_access_time', meta['load_time'])
+            ptype_val     = self.ptype_cache.get(p_id, 2)
+            recency_ratio = recency / max(n_frames - 1, 1)
+            reuse_score   = frequency / (recency + 1)
+
+            features_batch.append([recency, frequency, age, time_since_last_access, ptype_val,
+                                    self.total_frames_cache,
+                                    recency_ratio, reuse_score])
+            valid_frame_ids.append(f_id)
+
+        if not features_batch:
+            return ram.evict_lru()
+
+        probs = self.page_model.predict_proba(features_batch)
+        
+        max_prob = -1.0
+        best_frame_id = None
+        
+        for i, prob in enumerate(probs):
+            if prob > max_prob:
+                max_prob = prob
+                best_frame_id = valid_frame_ids[i]
+                
+        if max_prob >= CONFIDENCE_THRESHOLD and best_frame_id is not None:
             self.monitor.record_prediction(used_ai=True)
-            victim = self._pick_victim(loaded, predicted_soon, process.pid)
-
-            # --- ĐÃ SỬA: KIỂM TRA ĐIỀU KIỆN NONE ĐỂ KHÔNG BỊ CRASH ---
-            if victim is None:
-                return ram.evict_lru()  # Lùi về thuật toán an toàn nếu không tìm được victim
-
-            return ram.evict_page(*victim)
+            target_pid, target_page_id = ram.frames[best_frame_id]
+            return ram.evict_page(target_pid, target_page_id)
         else:
             self.monitor.record_prediction(used_ai=False)
             return ram.evict_lru()
-
-    def _pick_victim(self, loaded_pages, predicted_soon, current_pid):
-        # --- ĐÃ SỬA: THÊM GUARD CLAUSE NẾU RAM ĐANG TRỐNG ---
-        if not loaded_pages:
-            return None
-
-        predicted = set(predicted_soon)
-        best = None
-        best_score = float("-inf")
-
-        for age, (pid, page) in enumerate(loaded_pages):
-            score = 0
-
-            # 1. Quan trọng nhất: page không được dự đoán dùng lại
-            if page not in predicted:
-                score += 100
-
-            # 2. Ưu tiên LRU
-            score += age
-
-            # 3. Chỉ cộng điểm rất nhỏ nếu page của process khác
-            if pid != current_pid:
-                score += -200
-
-            if score > best_score:
-                best_score = score
-                best = (pid, page)
-
-        return best

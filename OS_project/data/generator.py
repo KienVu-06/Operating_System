@@ -142,3 +142,5 @@ def generate_training_data(n_processes=800, seed=0):
             burst_history.append(run)
             remaining -= run
             preempt_count += 1
+            
+    return data

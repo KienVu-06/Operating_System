@@ -8,8 +8,10 @@ from core.engine            import SimulatorEngine
 from allocators.baseline    import BaselineAllocator
 from allocators.ai_allocator import AIAllocator
 from ml.quantum_model       import QuantumPredictor
-from ml.lstm_page_model     import LSTMPagePredictor
+from ml.page_classifier     import PageFeaturePredictor
 from monitor.performance    import PerformanceMonitor, Metrics
+
+import train_page_model
 
 N_PROCESSES  = 50
 TOTAL_FRAMES = 48   # ~45% of estimated working set → meaningful eviction pressure
@@ -21,9 +23,13 @@ def train_models():
     q_model = QuantumPredictor()
     q_model.train(generate_training_data(n_processes=800))
 
-    p_model = LSTMPagePredictor()
-    p_model.load("models/lstm_weights.pth")
-    print("  LSTMPagePredictor    : ready")
+    if not os.path.exists("models/page_classifier_weights.pth"):
+        print("  [INFO] Training Feature Page Model offline...")
+        train_page_model.train_page_model()
+
+    p_model = PageFeaturePredictor(input_dim=7)
+    p_model.load("models/page_classifier_weights.pth")
+    print("  PageFeaturePredictor : ready")
 
     return q_model, p_model
 
@@ -50,7 +56,7 @@ def plot(base: Metrics, ai: Metrics, score: float):
 
     fig = plt.figure(figsize=(16, 9))
     fig.suptitle(
-        f"IRA-OS Simulation  —  Baseline (RR+LRU) vs AI (RR+LSTM)\n"
+        f"IRA-OS Simulation  —  Baseline (RR+LRU) vs AI (RR+MLP)\n"
         f"Composite Score = {score:.4f}  |  "
         f"AI {'outperforms' if score > 1 else 'underperforms'} baseline by "
         f"{abs(score - 1) * 100:.1f}%",
@@ -87,35 +93,55 @@ def plot(base: Metrics, ai: Metrics, score: float):
 
 def main():
     processes = generate_processes(n=N_PROCESSES, seed=42)
-    print(f"Generated {len(processes)} Test processes  |  Frames = {TOTAL_FRAMES}")
+    print(f"Generated {len(processes)} Test processes")
 
-    q_model, p_model = train_models()
+    # Update input_dim to 8 to match the latest architecture
+    q_model = QuantumPredictor()
+    q_model.train(generate_training_data(n_processes=800))
+    if not os.path.exists("models/page_classifier_weights.pth"):
+        print("  [INFO] Training Feature Page Model offline...")
+        train_page_model.train_page_model()
+    p_model = PageFeaturePredictor(input_dim=8)
+    p_model.load("models/page_classifier_weights.pth")
+    print("  PageFeaturePredictor : ready\n")
 
-    # Baseline
-    b_monitor  = PerformanceMonitor(label="Baseline  (RR + LRU)")
-    b_ram      = run_simulation(processes, BaselineAllocator(), b_monitor, "Baseline")
-    b_metrics  = b_monitor.compute(b_ram)
-    b_monitor.print_metrics(b_metrics)
+    frame_sizes = [36, 48, 60]
+    scores = []
 
-    # AI
-    a_monitor  = PerformanceMonitor(label="AI  (RR + LSTM Hybrid)")
-    a_alloc    = AIAllocator(q_model, p_model, a_monitor)
-    a_ram      = run_simulation(processes, a_alloc, a_monitor, "AI")
-    a_metrics  = a_monitor.compute(a_ram)
-    a_monitor.print_metrics(a_metrics)
+    for f_size in frame_sizes:
+        print(f"\n============================================")
+        print(f"  EVALUATING FRAMES = {f_size}")
+        print(f"============================================")
+        
+        # Baseline
+        b_monitor  = PerformanceMonitor(label="Baseline  (RR + LRU)")
+        engine_b   = SimulatorEngine(copy.deepcopy(processes), BaselineAllocator(), b_monitor, total_frames=f_size)
+        engine_b.run()
+        b_metrics  = b_monitor.compute(engine_b.ram)
+        b_monitor.print_metrics(b_metrics)
 
-    # Score
-    score = PerformanceMonitor.composite_score(b_metrics, a_metrics)
-    faster = "Baseline" if b_metrics.simulation_time < a_metrics.simulation_time else "AI"
-    diff   = abs(b_metrics.simulation_time - a_metrics.simulation_time)
-    print(f"\n{'='*44}")
-    print(f"  Composite Score  : {score:.4f}")
-    print(f"  AI improvement   : {(score - 1) * 100:+.2f}%")
-    print(f"  Faster system    : {faster} (by {diff} ticks)")
-    print(f"{'='*44}")
+        # AI
+        a_monitor  = PerformanceMonitor(label="AI  (RR + Feature MLP Hybrid)")
+        a_alloc    = AIAllocator(q_model, p_model, a_monitor)
+        engine_a   = SimulatorEngine(copy.deepcopy(processes), a_alloc, a_monitor, total_frames=f_size)
+        engine_a.run()
+        a_metrics  = a_monitor.compute(engine_a.ram)
+        a_monitor.print_metrics(a_metrics)
 
-    plot(b_metrics, a_metrics, score)
+        # Score
+        score = PerformanceMonitor.composite_score(b_metrics, a_metrics)
+        scores.append(score)
+        faster = "Baseline" if b_metrics.simulation_time < a_metrics.simulation_time else "AI"
+        diff   = abs(b_metrics.simulation_time - a_metrics.simulation_time)
+        print(f"\n{'='*44}")
+        print(f"  Frames {f_size} | Composite Score  : {score:.4f}")
+        print(f"  AI improvement   : {(score - 1) * 100:+.2f}%")
+        print(f"  Faster system    : {faster} (by {diff} ticks)")
+        print(f"{'='*44}\n")
 
+    avg_score = sum(scores) / len(scores)
+    print(f"\n>>> FINAL AVERAGE COMPOSITE SCORE: {avg_score:.4f}")
+    print(f">>> AVERAGE AI IMPROVEMENT: {(avg_score - 1) * 100:+.2f}%")
 
 if __name__ == "__main__":
     main()

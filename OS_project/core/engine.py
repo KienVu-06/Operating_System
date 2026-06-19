@@ -62,7 +62,7 @@ class SimulatorEngine:
 
         elif event.etype == EventType.PAGE_LOADED:
             frame_id, pid, page_id = self.disk.pop(p.pid)
-            self.ram.load_page(frame_id, pid, page_id)
+            self.ram.load_page(frame_id, pid, page_id, self.clock)
             p.state = ProcessState.READY
             self.ready_queue.append(p)
             self._try_schedule()
@@ -159,7 +159,7 @@ class SimulatorEngine:
             page_id = p.page_access_seq[p.current_page_idx]
             p.page_references += 1
             if self.ram.is_page_loaded(p.pid, page_id):
-                self.ram.access_page(p.pid, page_id)
+                self.ram.access_page(p.pid, page_id, self.clock)
 
             # Move to the next page for the next access.
             p.current_page_idx += 1
@@ -184,11 +184,11 @@ class SimulatorEngine:
         if self.ram.has_free_frame():
             frame_id = self.ram.get_free_frame()
         else:
-            frame_id = self.allocator.handle_page_fault(p, page_id, self.ram)
+            frame_id = self.allocator.handle_page_fault(p, page_id, self.ram, self.clock)
+            # Note: evicted frame is immediately free; pending_loads tracks only
+            # frames reserved via get_free_frame() that haven't been loaded yet.
         load_done = self.clock + PAGE_LOAD_DELAY
         p.page_fault_ticks += (PAGE_LOAD_DELAY + PAGE_FAULT_PENALTY)
         self.disk[p.pid] = (frame_id, p.pid, page_id)
         self._push(EventType.PAGE_LOADED, p, load_done)
         self._try_schedule()
-
-

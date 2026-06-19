@@ -14,5 +14,5 @@ class BaselineAllocator(BaseAllocator):
         process.quantum = FIXED_QUANTUM
         return process
 
-    def handle_page_fault(self, process, page_id, ram):
+    def handle_page_fault(self, process, page_id, ram, current_time=0):
         return ram.evict_lru()

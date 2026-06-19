@@ -8,5 +8,5 @@ class BaseAllocator(ABC):
         """Pick next process from ready_queue, set its quantum, return it."""
 
     @abstractmethod
-    def handle_page_fault(self, process, page_id, ram) -> int:
+    def handle_page_fault(self, process, page_id, ram, current_time) -> int:
         """Decide which frame to evict. Returns frame_id."""
