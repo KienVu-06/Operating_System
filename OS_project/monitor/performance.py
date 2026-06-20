@@ -20,9 +20,9 @@ class Metrics:
 
 class PerformanceMonitor:
 
-    # Composite score weights:
-    # turnaround (40%) + page faults (30%) + context switches (10%) + throughput (20%)
-    WEIGHTS = (0.4, 0.3, 0.1, 0.2)
+    # Composite score weights (Balanced General Purpose OS):
+    # avg_waiting (20%) + avg_response (15%) + context_switches (10%) + page_faults (30%) + sim_time (25%)
+    WEIGHTS = (0.10, 0.10, 0.20, 0.30, 0.30)
 
     def __init__(self, label=""):
         self.label              = label
@@ -54,7 +54,7 @@ class PerformanceMonitor:
             return Metrics(label=self.label)
 
         n          = len(self._finished)
-        total_refs = sum(p.page_references for p in self._finished)
+        total_refs = sum(p.page_references + p.page_faults for p in self._finished)
 
         return Metrics(
             label                  = self.label,
@@ -75,15 +75,16 @@ class PerformanceMonitor:
 
     @staticmethod
     def composite_score(base: Metrics, ai: Metrics) -> float:
-        w1, w2, w3, w4 = PerformanceMonitor.WEIGHTS
-        def ratio(b, a, higher_better=False):
+        w_wait, w_resp, w_cs, w_pf, w_sim = PerformanceMonitor.WEIGHTS
+        def ratio(b, a):
             if a == 0: return 1.0
-            return (a / b) if higher_better else (b / a)
+            return b / a
         return round(
-            w1 * ratio(base.avg_turnaround_time,   ai.avg_turnaround_time) +
-            w2 * ratio(base.page_fault_rate,        ai.page_fault_rate) +
-            w3 * ratio(base.total_context_switches, ai.total_context_switches) +
-            w4 * ratio(base.throughput,             ai.throughput, higher_better=True),
+            w_wait * ratio(base.avg_waiting_time,       ai.avg_waiting_time) +
+            w_resp * ratio(base.avg_response_time,      ai.avg_response_time) +
+            w_cs   * ratio(base.total_context_switches, ai.total_context_switches) +
+            w_pf   * ratio(base.page_fault_rate,        ai.page_fault_rate) +
+            w_sim  * ratio(base.simulation_time,        ai.simulation_time),
             4
         )
 

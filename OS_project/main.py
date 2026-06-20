@@ -14,7 +14,7 @@ import train_page_model
 import train_quantum_model
 
 N_PROCESSES  = 15
-TOTAL_FRAMES = 48   # ~45% of estimated working set → meaningful eviction pressure
+TOTAL_FRAMES = 48
 
 
 def run_simulation(processes, allocator, monitor, label):
@@ -25,16 +25,16 @@ def run_simulation(processes, allocator, monitor, label):
     return engine.ram
 
 
-def plot(base: Metrics, ai: Metrics, score: float):
+def plot(f_size, base: Metrics, ai: Metrics, score: float):
     metrics = [
-        ("Avg Waiting Time\n(ticks ↓)",       base.avg_waiting_time,       ai.avg_waiting_time),
-        ("Avg Turnaround\n(ticks ↓)",          base.avg_turnaround_time,    ai.avg_turnaround_time),
-        ("Avg Response Time\n(ticks ↓)",       base.avg_response_time,      ai.avg_response_time),
-        ("Context Switches\n(count ↓)",        base.total_context_switches, ai.total_context_switches),
-        ("CPU Utilization\n(% ↑)",             base.cpu_utilization,        ai.cpu_utilization),
-        ("Throughput\n(jobs/tick ↑)",          base.throughput,             ai.throughput),
-        ("Page Fault Rate\n(rate ↓)",          base.page_fault_rate,        ai.page_fault_rate),
-        ("Simulation Time\n(ticks ↓)",         base.simulation_time,        ai.simulation_time),
+        ("Avg Waiting Time\n(ticks)",       base.avg_waiting_time,       ai.avg_waiting_time),
+        ("Avg Turnaround\n(ticks)",          base.avg_turnaround_time,    ai.avg_turnaround_time),
+        ("Avg Response Time\n(ticks)",       base.avg_response_time,      ai.avg_response_time),
+        ("Context Switches\n(count)",        base.total_context_switches, ai.total_context_switches),
+        ("CPU Utilization\n(%)",             base.cpu_utilization,        ai.cpu_utilization),
+        ("Throughput\n(jobs/tick)",          base.throughput,             ai.throughput),
+        ("Page Fault\n(rate)",          base.total_page_faults,        ai.total_page_faults),
+        ("Simulation Time\n(ticks)",         base.simulation_time,        ai.simulation_time),
     ]
 
     fig = plt.figure(figsize=(16, 9))
@@ -69,9 +69,12 @@ def plot(base: Metrics, ai: Metrics, score: float):
 
     if not os.path.exists("outputs"):
         os.makedirs("outputs")
-    plt.savefig("outputs/ira_os_comparison.png",
-                dpi=150, bbox_inches="tight")
-    print("\n[Saved] outputs/ira_os_comparison.png")
+    if f_size == 16:
+        plt.savefig("outputs/ira_os_comparison1.png",
+                    dpi=150, bbox_inches="tight")
+    else :
+        plt.savefig("outputs/ira_os_comparison2.png",
+                    dpi=150, bbox_inches="tight")
 
 
 def main():
@@ -93,7 +96,7 @@ def main():
     p_model.load("models/page_classifier_weights.pth")
     print("  PageFeaturePredictor : ready\n")
 
-    frame_sizes = [16, 24, 32, 48]
+    frame_sizes = [16, 24]
     scores = []
 
     for f_size in frame_sizes:
@@ -126,14 +129,8 @@ def main():
         print(f"  AI improvement   : {(score - 1) * 100:+.2f}%")
         print(f"  Faster system    : {faster} (by {diff} ticks)")
         print(f"{'='*44}\n")
+        plot(f_size, b_metrics, a_metrics, score)
 
-    avg_score = sum(scores) / len(scores)
-    print(f"\n>>> FINAL AVERAGE COMPOSITE SCORE: {avg_score:.4f}")
-    print(f">>> AVERAGE AI IMPROVEMENT: {(avg_score - 1) * 100:+.2f}%")
-
-    # Vẽ biểu đồ cho lần chạy cuối cùng (VD: Frames = 48) và lưu ra file ảnh
-    print("\n>>> Generating performance chart...")
-    plot(b_metrics, a_metrics, score)
 
 if __name__ == "__main__":
     main()

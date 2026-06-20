@@ -8,12 +8,12 @@ from sklearn.metrics import accuracy_score, classification_report
 # IO_BOUND   → quantum nhỏ: hay bị page fault sớm, cấp lớn cũng vô ích
 # BALANCED   → quantum trung bình
 QUANTUM_MAP = {
-    0: 14,   # CPU_BOUND  — đủ dài để giảm context switch, không quá dài gây chờ IO
-    1: 6,    # IO_BOUND   — hơi lớn hơn trước để không bị fault liên tục khi quantum quá nhỏ
-    2: 10,   # BALANCED   — giữ nguyên, cân bằng giữa 2 loại
+    0: 20,   # CPU_BOUND  — đủ dài để giảm context switch, không quá dài gây chờ IO
+    1: 4,    # IO_BOUND   — hơi lớn hơn trước để không bị fault liên tục khi quantum quá nhỏ
+    2: 16,   # BALANCED   — giữ nguyên, cân bằng giữa 2 loại
 }
 
-DEFAULT_QUANTUM    = 10   # Dùng khi chưa đủ dữ liệu (cold start)
+DEFAULT_QUANTUM    = 4   # Dùng khi chưa đủ dữ liệu (cold start)
 MIN_RUNS_TO_INFER  = 2    # Số lần chạy tối thiểu trước khi AI bắt đầu phân loại
 
 

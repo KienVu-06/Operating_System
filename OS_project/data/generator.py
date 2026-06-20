@@ -3,9 +3,9 @@ import numpy as np
 from core.process import Process, ProcessType
 
 BURST_RANGE = {
-    ProcessType.CPU_BOUND: (20, 50),
-    ProcessType.IO_BOUND:  (4,  10),
-    ProcessType.BALANCED:  (10, 26),
+    ProcessType.CPU_BOUND: (60, 80),
+    ProcessType.IO_BOUND: (20, 30),
+    ProcessType.BALANCED: (40, 50),
 }
 
 NUM_PAGES = {

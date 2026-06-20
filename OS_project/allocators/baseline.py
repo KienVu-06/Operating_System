@@ -1,6 +1,6 @@
 from .base_allocator import BaseAllocator
 
-FIXED_QUANTUM = 10
+FIXED_QUANTUM = 4
 
 
 class BaselineAllocator(BaseAllocator):

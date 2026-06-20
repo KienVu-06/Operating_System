@@ -1,13 +1,3 @@
-"""
-train_quantum_model.py — Train offline WorkloadClassifier và lưu vào file.
-
-Chạy script này một lần trước khi chạy main.py:
-    python train_quantum_model.py
-
-Output:
-    models/quantum_model.pkl   — RandomForest WorkloadClassifier đã train
-"""
-
 import os
 import pickle
 
@@ -20,8 +10,8 @@ MODEL_PATH = "models/quantum_model.pkl"
 def train_quantum_model():
     os.makedirs("models", exist_ok=True)
 
-    print(">>> Generating workload training data (1000 processes)...")
-    data = generate_training_data(n_processes=1000, seed=7)
+    print(">>> Generating workload training data ...")
+    data = generate_training_data(n_processes=10000, seed=7)
     print(f"    Total training samples : {len(data)}")
 
     print(">>> Training WorkloadClassifier (RandomForest)...")

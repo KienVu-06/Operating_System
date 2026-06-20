@@ -62,7 +62,7 @@ class DataHook:
 
 def generate_offline_data(n_processes=100):
     processes = generate_processes(n=n_processes, seed=42)
-    frames_list = [16, 32, 48]
+    frames_list = [16, 24]
     dataset = []
     for f in frames_list:
         print(f"Simulating frames={f} for data collection...")
@@ -100,7 +100,7 @@ def generate_offline_data(n_processes=100):
     return dataset
 
 def train_page_model():
-    dataset = generate_offline_data(50)  # 30 procs × 3 frame configs, K=30 for balanced labels
+    dataset = generate_offline_data(30)
     print(f"Total samples: {len(dataset)}")
     if not dataset:
         print("No data collected!")

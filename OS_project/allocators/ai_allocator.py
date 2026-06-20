@@ -88,7 +88,7 @@ class AIAllocator(BaseAllocator):
                 max_time      = p_time
                 best_frame_id = valid_frame_ids[i]
 
-        TIME_THRESHOLD = 850      # If even the best candidate is needed sooner than 15 ticks, fallback to LRU to avoid noisy decisions during thrashing
+        TIME_THRESHOLD = 700   # If even the best candidate is needed sooner than 15 ticks, fallback to LRU to avoid noisy decisions during thrashing
 
         if best_frame_id is not None and max_time >= TIME_THRESHOLD:
             self.monitor.record_prediction(used_ai=True)
